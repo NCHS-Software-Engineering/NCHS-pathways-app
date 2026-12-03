@@ -27,9 +27,8 @@ import {
 export default function Dashboard() {
   const [dbUsername, setDbUsername] = useState<string>("");
 
-  const basePathways = useMemo(
-    () => pathwaysData as unknown as Record<string, Pathway>,
-    []
+  const [basePathways, setBasePathways] = useState<Record<string, Pathway>>(
+    () => pathwaysData as unknown as Record<string, Pathway>
   );
   const [pathways, setPathways] = useState<Record<string, Pathway>>(basePathways);
   const [academicStatus, setAcademicStatus] = useState<AcademicStatus>({
@@ -51,6 +50,112 @@ export default function Dashboard() {
   const [counselorWarningPathwayName, setCounselorWarningPathwayName] = useState<string>("");
 
   const { data: session } = useSession();
+
+  useEffect(() => {
+    let mounted = true;
+
+    async function loadCurrentPathways() {
+      try {
+        const response = await fetch("/api/pathways", { cache: "no-store" });
+        if (!response.ok) return;
+
+        const data: unknown = await response.json();
+        const records: unknown[] = Array.isArray(data)
+          ? data
+          : data && typeof data === "object"
+            ? Object.values(data as Record<string, unknown>)
+            : [];
+        const originalPathways = pathwaysData as unknown as Record<string, Pathway>;
+        const keyById = new Map(
+          Object.entries(originalPathways).map(([key, pathway]) => [pathway.id, key])
+        );
+        const currentPathways = records.filter(
+          (record): record is Pathway =>
+            !!record &&
+            typeof record === "object" &&
+            typeof (record as Pathway).id === "string" &&
+            typeof (record as Pathway).title === "string" &&
+            !!(record as Pathway).requirements?.courseCredits
+        );
+        const pathwaysByKey = Object.fromEntries(
+          currentPathways.map((pathway) => {
+            const courseCredits = pathway.requirements.courseCredits;
+            return [keyById.get(pathway.id) ?? pathway.id, {
+              ...pathway,
+              requirements: {
+                ...pathway.requirements,
+                courseCredits: {
+                  ...courseCredits,
+                  requiredCourseOptionGroups: Array.isArray(courseCredits.requiredCourseOptionGroups)
+                    ? courseCredits.requiredCourseOptionGroups
+                    : [],
+                },
+              },
+            }];
+          })
+        );
+
+        if (mounted && Object.keys(pathwaysByKey).length > 0) {
+          setBasePathways(pathwaysByKey);
+          setPathways((previous) => {
+            const currentById = new Map(Object.values(previous).map((pathway) => [pathway.id, pathway]));
+            return Object.fromEntries(
+              Object.entries(pathwaysByKey).map(([key, pathway]) => {
+                const previousPathway = previous[key] ?? currentById.get(pathway.id);
+                if (!previousPathway) return [key, pathway];
+
+                const completedNames = new Set([
+                  ...previousPathway.requirements.courseCredits.requiredCourses
+                    .filter((course) => course.completed)
+                    .map((course) => course.name),
+                  ...(previousPathway.requirements.courseCredits.requiredCourseOptionGroups ?? [])
+                    .flatMap((group) => group.options ?? [])
+                    .filter((course) => course.completed)
+                    .map((course) => course.name),
+                  ...previousPathway.requirements.courseCredits.electiveCourseOptions
+                    .filter((course) => course.completed)
+                    .map((course) => course.name),
+                ]);
+
+                return [key, {
+                  ...pathway,
+                  requirements: {
+                    ...pathway.requirements,
+                    courseCredits: {
+                      ...pathway.requirements.courseCredits,
+                      requiredCourses: pathway.requirements.courseCredits.requiredCourses.map((course) => ({
+                        ...course,
+                        completed: completedNames.has(course.name),
+                      })),
+                      requiredCourseOptionGroups: (pathway.requirements.courseCredits.requiredCourseOptionGroups ?? []).map((group) => ({
+                        ...group,
+                        options: (group.options ?? []).map((course) => ({
+                          ...course,
+                          completed: completedNames.has(course.name),
+                        })),
+                      })),
+                      electiveCourseOptions: pathway.requirements.courseCredits.electiveCourseOptions.map((course) => ({
+                        ...course,
+                        completed: completedNames.has(course.name),
+                      })),
+                    },
+                  },
+                }];
+              })
+            );
+          });
+        }
+      } catch {
+        // Keep bundled pathway data available if the live pathway request fails.
+      }
+    }
+
+    loadCurrentPathways();
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const pathwayKeyById = useMemo(() => {
     return Object.entries(basePathways).reduce<Record<string, string>>(
@@ -224,7 +329,7 @@ export default function Dashboard() {
     }
 
     loadData();
-  }, [session, normalizePathwayKey]);
+  }, [session, normalizePathwayKey, basePathways]);
 
   // Save to localStorage whenever state changes
   const prevAcademicStatus = React.useRef<AcademicStatus | null>(null);
@@ -423,7 +528,7 @@ export default function Dashboard() {
   }, 0);
 
   const activeCanonicalPathway = activePathwayKey
-    ? (pathwaysData as Record<string, Pathway>)[activePathwayKey]
+    ? pathways[activePathwayKey]
     : null;
   const isActivePathwayTCD = Boolean(activeCanonicalPathway?.tcd ?? activePathway?.tcd);
 

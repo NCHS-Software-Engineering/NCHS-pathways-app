@@ -1,11 +1,13 @@
-import { fileSystemPathwaysRepository } from "@/lib/pathwaysStore";
+import { getPathwaysRepository } from "@/lib/pathwaysStore";
 import { NextRequest, NextResponse } from "next/server";
+
+export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   const name = req.nextUrl.searchParams.get("name")?.trim().toLowerCase();
 
   try {
-    const pathways = await fileSystemPathwaysRepository.getAllPathwaysForAdmin();
+    const pathways = await getPathwaysRepository().getAllPathwaysForAdmin();
 
     if (name) {
       const match = pathways.find((pathway) => {
